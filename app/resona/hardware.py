@@ -253,10 +253,69 @@ def scan() -> list[dict]:
             "bus": bus, "formFactor": p.get("device.form_factor", ""),
             "activeProfile": c.get("active_profile", ""),
             "profiles": profiles, "ports": ports, "sinks": card_sinks,
+            "outputModes": output_choices(profiles, c.get("active_profile", "")),
+            "micOff": mic_switched_off(profiles, c.get("active_profile", "")),
             "bluetooth": c["name"].startswith("bluez"),
             "displays": displays(idx) if idx else [],
         })
     return out
+
+
+# ---------------------------------------------------------------- output modes vs. the microphone
+# ALSA cards offer every output mode twice: "output:X+input:Y" (mic on) and "output:X" (mic
+# off). Showing the second kind silently switched people's microphones off, and WirePlumber
+# remembers the card profile across reboots, so the mic stayed gone.
+
+def split_profile(name: str) -> tuple[str, str]:
+    """'output:a+input:b' -> ('output:a', 'input:b'); 'input:b' -> ('', 'input:b')."""
+    out, inp = "", ""
+    for part in name.split("+"):
+        if part.startswith("input:"):
+            inp = part
+        elif part.startswith("output:"):
+            out = part
+    return out, inp
+
+
+def output_choices(profiles: list[dict], active: str) -> list[dict]:
+    """One entry per output mode (pro/off excluded), keyed by its output part."""
+    seen, out = {}, []
+    act_out, _ = split_profile(active)
+    for p in profiles:
+        o, _ = split_profile(p["name"])
+        if not o or p.get("kind") in ("pro", "off"):
+            continue
+        if o in seen:
+            seen[o]["available"] = seen[o]["available"] or bool(p.get("available"))
+            continue
+        desc = p.get("description", o)
+        desc = desc.split(" + ")[0].replace(" Output", "").replace(" Duplex", "")
+        entry = {"name": o, "description": desc, "kind": p.get("kind", "other"),
+                 "available": bool(p.get("available")), "selected": o == act_out}
+        seen[o] = entry
+        out.append(entry)
+    return out
+
+
+def profile_for_output(profiles: list[dict], active: str, output: str) -> str:
+    """The card profile for `output` that keeps the microphone on whenever the card allows it."""
+    names = {p["name"] for p in profiles if p.get("available", True)}
+    _, act_in = split_profile(active)
+    inputs = [act_in] if act_in else []
+    inputs += sorted({split_profile(n)[1] for n in names if split_profile(n)[1]} - set(inputs),
+                     key=lambda i: (0 if "analog" in i else 1, i))
+    for inp in inputs:
+        if f"{output}+{inp}" in names:
+            return f"{output}+{inp}"
+    return output if output in names else ""
+
+
+def mic_switched_off(profiles: list[dict], active: str) -> bool:
+    """True when the active mode has no input but the same output also exists with one."""
+    out, inp = split_profile(active)
+    if inp or not out:
+        return False
+    return any(p["name"].startswith(out + "+input:") and p.get("available", True) for p in profiles)
 
 
 def set_profile(card: str, profile: str) -> bool:

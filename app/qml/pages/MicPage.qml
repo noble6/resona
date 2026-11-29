@@ -188,6 +188,11 @@ Page {
                     LevelBar { Layout.fillWidth: true; value: page.meters.out || 0; accent: true }
                 }
                 Label {
+                    visible: audio.mic.sources.length === 0
+                    text: "No microphone found. If you changed the output mode on the Hardware page, open it and tap “Turn microphone back on”."
+                    role: "body"; color: Theme.error; Layout.fillWidth: true; wrapMode: Text.WordWrap
+                }
+                Label {
                     visible: page.m.on && page.m.active !== true
                     text: "Levels move while an app records from Resona Microphone, or while you test your voice."
                     role: "body"; color: Theme.inkVariant; Layout.fillWidth: true; wrapMode: Text.WordWrap

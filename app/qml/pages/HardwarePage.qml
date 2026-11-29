@@ -162,18 +162,34 @@ Page {
                         }
                     }
                 }
-                // output modes
-                Label { text: "Output mode"; role: "titleM"; emphasized: true; visible: card.modelData.profiles.length > 0 }
+                // output modes (each keeps the microphone on when the card allows it)
+                Label { text: "Output mode"; role: "titleM"; emphasized: true; visible: (card.modelData.outputModes || []).length > 0 }
+                Rectangle {
+                    visible: card.modelData.micOff === true
+                    Layout.fillWidth: true
+                    implicitHeight: micOffRow.implicitHeight + 24; radius: 20
+                    color: Theme.mix(Theme.error, Theme.surfaceContainerHigh, 0.82)
+                    RowLayout {
+                        id: micOffRow
+                        anchors.fill: parent; anchors.margins: 12; anchors.leftMargin: 18
+                        spacing: 12
+                        Icon { name: "mic"; size: 22; color: Theme.error }
+                        Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; role: "body"
+                                text: "This output mode has your microphone switched off." }
+                        Btn { text: "Turn microphone back on"; variant: "tonal"
+                              onClicked: audio.setCardProfile(card.modelData.name,
+                                                              card.modelData.activeProfile.split("+")[0]) }
+                    }
+                }
                 Flow {
                     Layout.fillWidth: true; spacing: 8
                     Repeater {
-                        model: card.modelData.profiles.filter(p => p.kind !== "pro" && p.name.indexOf("+input") < 0)
+                        model: card.modelData.outputModes || []
                         delegate: Chip {
                             required property var modelData
-                            text: modelData.description.replace(" Output", "")
+                            text: modelData.description
                             icon: page.kindIcon[modelData.kind] || "speakers"
-                            selected: card.modelData.activeProfile === modelData.name
-                                      || card.modelData.activeProfile === modelData.name + "+input:analog-stereo"
+                            selected: modelData.selected
                             opacity: modelData.available ? 1 : 0.4
                             onClicked: if (modelData.available) audio.setCardProfile(card.modelData.name, modelData.name)
                         }

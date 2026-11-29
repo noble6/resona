@@ -59,7 +59,7 @@ A second engine for your voice. Turn it on and apps like Discord, Zoom or OBS pi
 
 - **Detects every card, codec and connector.** For example: *Realtek ALCS1200A, 24-bit, up to 192 kHz, Line Out connected, S/PDIF available*
 - **Reads your display's audio capabilities (EDID/ELD)** over HDMI/DP: what your TV or receiver accepts
-- **One-tap output modes**: stereo, analog 5.1, HDMI 5.1/7.1, S/PDIF optical, Dolby Digital AC3 encode
+- **One-tap output modes**: stereo, analog 5.1, HDMI 5.1/7.1, S/PDIF optical, Dolby Digital AC3 encode. Switching modes always keeps your microphone on
 - **Hi-Res mode**: PipeWire follows each song's native rate (44.1, 88.2, 96, 192 kHz…) instead of resampling everything to 48 kHz
 - **Studio-grade resampler** (quality 14) for every app
 - **Bluetooth codec switching** (LDAC / aptX / AAC / SBC, whatever your adapter offers)

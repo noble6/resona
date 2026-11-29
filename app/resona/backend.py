@@ -589,6 +589,12 @@ class Backend(QObject):
 
     @Slot(str, str)
     def setCardProfile(self, card: str, profile: str):
+        # The UI offers output modes; resolve one to the card profile that keeps the mic on.
+        info = next((c for c in self._hw if c["name"] == card), None)
+        if info and profile.startswith("output:") and "+" not in profile:
+            resolved = hardware.profile_for_output(info["profiles"], info["activeProfile"], profile)
+            if resolved:
+                profile = resolved
         if hardware.set_profile(card, profile):
             self.toast.emit("Output mode changed, Resona is re-routing")
             self._hw_timer.start()
