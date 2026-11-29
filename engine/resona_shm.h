@@ -38,6 +38,10 @@ enum {
     P_LAYOUT,                             /* bitmask: 1 centre, 2 LFE, 4 side pair, 8 rear pair */
     /* v2.1 */
     P_BASS_TYPE,                          /* 0 balanced 1 sub boost 2 punchy 3 warm */
+    /* v2.5: detailed EQ. Bands 0-9 keep their slots above; bands 10-30 follow */
+    P_EQ_MODE,                            /* 0: 10 bands, 1: 15 bands (2/3 oct), 2: 31 bands (1/3 oct) */
+    P_EQ10, P_EQ11, P_EQ12, P_EQ13, P_EQ14, P_EQ15, P_EQ16, P_EQ17, P_EQ18, P_EQ19, P_EQ20,
+    P_EQ21, P_EQ22, P_EQ23, P_EQ24, P_EQ25, P_EQ26, P_EQ27, P_EQ28, P_EQ29, P_EQ30,
     P_COUNT
 };
 

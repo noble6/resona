@@ -20,12 +20,51 @@ DEFAULTS = {
     "upmix_on": 1, "upmix_center": 0.7, "upmix_surr": 0.6, "upmix_lfe": 0.5,
     "layout": 0,
     "bass_type": 0,
+    "eq_mode": 0, **{f"eq{i}": 0 for i in range(10, 31)},
 }
 
 # keys that describe *the sound*, i.e. what profiles / per-device memory / user presets store
 SOUND_KEYS = [k for k in DEFAULTS if k not in ("sysvol_db", "layout", "enable")]
 
 IEQ_TARGETS = ["Balanced", "Warm", "Focused", "Bright"]
+
+# Graphic EQ layouts (engine EQ_MODES in resona_dsp.c): classic, 2/3 octave, ISO 1/3 octave
+EQ_MODES = [
+    {"name": "10 bands", "freqs": [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000], "q": 1.1},
+    {"name": "15 bands", "freqs": [25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000],
+     "q": 1.8},
+    {"name": "31 bands", "freqs": [20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800,
+                                   1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000,
+                                   20000], "q": 3.2},
+]
+EQ_MAX_BANDS = 31
+
+
+def eq_resample(freqs: list, gains: list, target: list) -> list[float]:
+    """Carry a band curve to other band centres (linear in log frequency, ends held)."""
+    import math
+    xs = [math.log10(f) for f in freqs]
+    out = []
+    for f in target:
+        x = math.log10(f)
+        if x <= xs[0]:
+            g = gains[0]
+        elif x >= xs[-1]:
+            g = gains[-1]
+        else:
+            k = next(i for i in range(1, len(xs)) if xs[i] >= x)
+            t = (x - xs[k - 1]) / (xs[k] - xs[k - 1])
+            g = gains[k - 1] + (gains[k] - gains[k - 1]) * t
+        out.append(round(max(-15.0, min(15.0, g)), 2))
+    return out
+
+
+def eq_values(gains10: list, mode: int) -> dict:
+    """A 10-point EQ curve (presets, profiles) laid out on the bands of `mode`; unused bands are 0."""
+    mode = mode if 0 <= mode < len(EQ_MODES) else 0
+    bands = list(gains10) if mode == 0 else eq_resample(EQ_MODES[0]["freqs"], gains10, EQ_MODES[mode]["freqs"])
+    bands += [0.0] * (EQ_MAX_BANDS - len(bands))
+    return {f"eq{i}": g for i, g in enumerate(bands)}
 
 # DeepBass voicings, same order as the engine (BASS_VOICES in resona_dsp.c)
 BASS_TYPES = ["Balanced", "Sub Boost", "Punchy", "Warm"]
@@ -127,14 +166,14 @@ APP_RULES_DEFAULT = {
 }
 
 
-def profile_params(name: str, device: str) -> dict:
+def profile_params(name: str, device: str, eq_mode: int = 0) -> dict:
     _, _, p = PROFILES.get(name, PROFILES["Dynamic"])
-    # Profiles own effect settings, not routing, gain, or headphone correction.
-    keep = {"enable", "preamp", "output", "sysvol_db", "layout", "corr_on", "corr_preamp"}
+    # Profiles own effect settings, not routing, gain, headphone correction or the EQ layout.
+    keep = {"enable", "preamp", "output", "sysvol_db", "layout", "corr_on", "corr_preamp", "eq_mode"}
     out = {k: v for k, v in DEFAULTS.items() if k not in keep}
     out.update({k: v for k, v in p.items() if k != "eq"})
     eq = EQ_PRESETS.get(p.get("eq", "Flat"), EQ_PRESETS["Flat"])
-    out.update({f"eq{i}": g for i, g in enumerate(eq)})
+    out.update(eq_values(eq, int(eq_mode)))
     dev = DEVICE_MODES.get(device, {})
     for k, v in dev.items():
         if not k.startswith("_"):

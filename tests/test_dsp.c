@@ -141,6 +141,32 @@ int main(int argc, char **argv)
         CHECK(fabs(g - 6) < 0.2, "EQ 1 kHz +6 dB -> %+.2f dB", g);
         rm(&I);
 
+        /* 2b. detailed EQ: 31-band can target 3.15 kHz precisely; 15-band 2.5 kHz */
+        for (int mode = 1; mode <= 2; mode++) {
+            int band = mode == 2 ? 22 : 10;                     /* 3150 Hz / 2500 Hz */
+            double f0 = mode == 2 ? 3150 : 2500, fo = mode == 2 ? 1600 : 1000;
+            neutral(); M->params[P_EQ_MODE] = mode;
+            M->params[band < 10 ? P_EQ0 + band : P_EQ10 + band - 10] = 6; M->param_seq++;
+            I = mk(D2, fs, n);
+            for (unsigned i = 0; i < n; i++) I.il[i] = I.ir[i] = 0.05f * sinf(2 * M_PI * f0 * i / fs) + 0.05f * sinf(2 * M_PI * fo * i / fs);
+            process(&I, n, 512);
+            double on = 20 * log10(tone(I.o[0], fs, n, f0, fs) / 0.05), off = 20 * log10(tone(I.o[0], fs, n, fo, fs) / 0.05);
+            CHECK(fabs(on - 6) < 0.3 && fabs(off) < 1.0, "%d-band EQ: %.0f Hz +6 dB -> %+.2f dB, %.0f Hz stays %+.2f dB",
+                  mode == 2 ? 31 : 15, f0, on, fo, off);
+            rm(&I);
+        }
+        /* every mode is transparent when flat, and switching back to 10 bands drops the extra bands */
+        for (int mode = 0; mode <= 2; mode++) {
+            neutral(); M->params[P_EQ_MODE] = mode; M->params[P_EQ20] = 9; M->param_seq++;
+            if (mode == 2) { M->params[P_EQ20] = 0; M->param_seq++; }
+            I = mk(D2, fs, n);
+            for (unsigned i = 0; i < n; i++) I.il[i] = I.ir[i] = 0.1f * sinf(2 * M_PI * 1000 * i / fs);
+            process(&I, n, 512);
+            double gm = 20 * log10(tone(I.o[0], fs, n, 1000, fs) / 0.1);
+            CHECK(fabs(gm) < 0.05, "EQ mode %d flat at 1 kHz (%+.3f dB); band 20 ignored outside 31-band", mode, gm);
+            rm(&I);
+        }
+
         /* 3. everything maxed: finite + under ceiling, stereo and 7.1 */
         for (int which = 0; which < 2; which++) {
             maxed();

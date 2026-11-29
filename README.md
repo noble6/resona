@@ -43,7 +43,7 @@ Windows laptops ship with Dolby Atmos, DTS:X or a Realtek console. Android has D
 | **Tube Warmth** | Biased even-harmonic saturation: the glow of a valve amp |
 | **3D Stage & Ambience** | Bass-safe M/S widening, asymmetric early reflections, 4-line FDN room |
 | **Limiter** | Lookahead brickwall, linked across all 8 channels. Nothing ever clips |
-| **10-band EQ** | Draggable curve over a live spectrum, plus 14 presets |
+| **Graphic EQ** | 10, 15 or 31 bands (ISO 1/3 octave, down to 3.15 kHz precision). Draggable curve over a live spectrum, 14 presets that adapt to any band layout, and your curve carries over when you switch |
 
 ### Resona Microphone
 

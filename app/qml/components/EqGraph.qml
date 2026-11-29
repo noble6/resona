@@ -117,7 +117,9 @@ Item {
             }
             FocusRing { radius: 25 }
             readonly property real curveDb: root.curveAt(root.freqs[index])
-            width: 44; height: 44
+            // dense layouts get slimmer handles so neighbours stay grabbable
+            readonly property real slot: Math.max(20, Math.min(44, root.width / root.freqs.length * 0.95))
+            width: slot; height: 44
             x: root.fx(root.freqs[index]) - width / 2
             y: root.gy(gain) - height / 2
             Behavior on y { enabled: !ma.pressed; NumberAnimation { duration: Theme.medium; easing.type: Easing.OutBack } }
@@ -135,7 +137,7 @@ Item {
             }
             MorphShape {
                 anchors.centerIn: parent
-                width: ma.pressed ? 40 : 26; height: width
+                width: ma.pressed ? Math.min(40, h.slot + 8) : Math.min(26, h.slot - 4); height: width
                 Behavior on width { NumberAnimation { duration: Theme.medium; easing.type: Easing.OutBack } }
                 shape: ma.pressed ? "cookie9" : "circle"
                 spinning: ma.pressed

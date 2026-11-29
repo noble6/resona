@@ -442,7 +442,7 @@ class Backend(QObject):
         if live:
             app = live[-1]
             if app["profile"] != self.profile or self._auto_app != app["binary"]:
-                values = presets.profile_params(app["profile"], self.deviceMode)
+                values = presets.profile_params(app["profile"], self.deviceMode, self._eq_mode())
                 if not self._auto_base:
                     self._auto_base = self._snapshot()
                     self._auto_base["params"] = {k: v for k, v in self._auto_base["params"].items() if k in values}
@@ -942,10 +942,11 @@ class Backend(QObject):
     def _recompute_curve(self):
         total = np.zeros_like(CURVE_FREQS)
         if self._params.get("eq_on", 1):
-            for f, i in zip(EQ_FREQS, range(10)):
+            mode = presets.EQ_MODES[self._eq_mode()]
+            for i, f in enumerate(mode["freqs"]):
                 g = float(self._params.get(f"eq{i}", 0))
                 if abs(g) > 1e-4:
-                    total += peaking_db(CURVE_FREQS, f, g)
+                    total += peaking_db(CURVE_FREQS, f, g, mode["q"])
         self._curve = total.round(3).tolist()
         self.curveChanged.emit()
 
@@ -1003,7 +1004,7 @@ class Backend(QObject):
         self._state["modified"] = False
         _, _, p = presets.PROFILES.get(name, presets.PROFILES["Dynamic"])
         self._state["eq_preset"] = p.get("eq", "Flat")
-        self._apply(presets.profile_params(name, self.deviceMode))
+        self._apply(presets.profile_params(name, self.deviceMode, self._eq_mode()))
         self.stateChanged.emit()
 
     # ------------------------------------------------------------------ per-effect reset
@@ -1011,7 +1012,8 @@ class Backend(QObject):
 
     def _profile_reference(self) -> dict:
         ref = dict(presets.DEFAULTS)
-        ref.update(presets.profile_params(self.profile, self.deviceMode))
+        ref.update(presets.profile_params(self.profile, self.deviceMode, self._eq_mode()))
+        ref["eq_mode"] = self._eq_mode()
         return ref
 
     @Property("QVariantMap", notify=stateChanged)
@@ -1044,8 +1046,31 @@ class Backend(QObject):
         gains = presets.EQ_PRESETS.get(name)
         if gains:
             self._state["eq_preset"] = name
-            self._apply({f"eq{i}": g for i, g in enumerate(gains)} | {"eq_on": 1})
+            self._apply(presets.eq_values(gains, self._eq_mode()) | {"eq_on": 1})
             self.stateChanged.emit()
+
+    def _eq_mode(self) -> int:
+        try:
+            m = int(round(float(self._params.get("eq_mode", 0))))
+        except (TypeError, ValueError):
+            return 0
+        return m if 0 <= m < len(presets.EQ_MODES) else 0
+
+    @Slot(int)
+    def setEqMode(self, mode: int):
+        """Switch the band layout; the current curve is carried over to the new bands."""
+        old = self._eq_mode()
+        if not 0 <= mode < len(presets.EQ_MODES) or mode == old:
+            return
+        src = presets.EQ_MODES[old]["freqs"]
+        gains = [float(self._params.get(f"eq{i}", 0)) for i in range(len(src))]
+        bands = presets.eq_resample(src, gains, presets.EQ_MODES[mode]["freqs"])
+        bands += [0.0] * (presets.EQ_MAX_BANDS - len(bands))
+        self._apply({f"eq{i}": g for i, g in enumerate(bands)} | {"eq_mode": mode})
+
+    @Property("QVariantList", constant=True)
+    def eqModes(self):
+        return [m["name"] for m in presets.EQ_MODES]
 
     @Slot()
     def resetEq(self):
@@ -1234,9 +1259,9 @@ class Backend(QObject):
     def bassTypes(self):
         return presets.BASS_TYPES
 
-    @Property("QVariantList", constant=True)
+    @Property("QVariantList", notify=paramsChanged)
     def eqFreqs(self):
-        return EQ_FREQS
+        return presets.EQ_MODES[self._eq_mode()]["freqs"]
 
     @Property("QVariantList", notify=sinksChanged)
     def sinks(self):

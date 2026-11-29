@@ -43,6 +43,16 @@ enum { CH_FL, CH_FR, CH_FC, CH_LFE, CH_RL, CH_RR, CH_SL, CH_SR };
 
 static const float EQ_FREQS[NBANDS] = {32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000};
 
+/* Detailed EQ modes: classic 10-band, 2/3-octave 15-band and ISO 1/3-octave 31-band graphic */
+#define EQ_MAXB 31
+static const float EQ_F15[15] = {25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000};
+static const float EQ_F31[31] = {20, 25, 31.5f, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800,
+                                 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000, 20000};
+static const struct { int n; const float *f; double q; } EQ_MODES[3] = {
+    {10, EQ_FREQS, 1.1}, {15, EQ_F15, 1.8}, {31, EQ_F31, 3.2},
+};
+static inline int eq_param(int b) { return b < 10 ? P_EQ0 + b : P_EQ10 + (b - 10); }
+
 /* Intelligent EQ targets: long-term band energy relative to the mean (dB) */
 static const float IEQ_TARGETS[4][NBANDS] = {
     {3.0f, 3.0f, 2.0f, 1.0f, 0.0f, -1.0f, -2.0f, -3.0f, -5.0f, -8.0f},   /* balanced */
@@ -222,7 +232,7 @@ typedef struct {
     float c_param;
 
     /* EQ */
-    bq_c eq_c[NBANDS]; bq_s eq_s[2][NBANDS]; float eq_applied[NBANDS];
+    bq_c eq_c[EQ_MAXB]; bq_s eq_s[2][EQ_MAXB]; float eq_applied[EQ_MAXB]; int eq_mode_applied, eq_n;
     /* Intelligent EQ */
     bq_c ieq_bp[NBANDS]; bq_s ieq_bp_s[NBANDS]; float ieq_acc[NBANDS], ieq_ms[NBANDS];
     bq_c ieq_c[NBANDS]; bq_s ieq_s[2][NBANDS]; float ieq_gain[NBANDS], ieq_applied[NBANDS];
@@ -441,7 +451,7 @@ static void control(Resona *r, unsigned len)
     r->first = 0;
     /* values that must never lag or glide */
     static const int snap[] = {P_LIM_CEIL, P_SYSVOL_DB, P_BASS_FREQ, P_AMB_SIZE, P_AMB_DAMP,
-                               P_HRTF_ANGLE, P_IEQ_TARGET, P_LAYOUT};
+                               P_HRTF_ANGLE, P_IEQ_TARGET, P_LAYOUT, P_EQ_MODE};
     for (unsigned i = 0; i < sizeof snap / sizeof *snap; i++) r->ps[snap[i]] = r->pt[snap[i]];
     r->ps[P_BASS_FREQ] = clampf(r->ps[P_BASS_FREQ], 40, 250);
     r->ps[P_AMB_SIZE] = clampf(r->ps[P_AMB_SIZE], 0, 1);
@@ -449,10 +459,17 @@ static void control(Resona *r, unsigned len)
 
     const float *p = r->ps;
 
-    for (int b = 0; b < NBANDS; b++) {
-        float g = clampf(p[P_EQ0 + b], -15, 15) * clampf(p[P_EQ_ON], 0, 1);
+    int eq_mode = (int)clampf(p[P_EQ_MODE], 0, 2);
+    if (eq_mode != r->eq_mode_applied) {          /* new band layout: rebuild every band */
+        r->eq_mode_applied = eq_mode;
+        r->eq_n = EQ_MODES[eq_mode].n;
+        memset(r->eq_s, 0, sizeof r->eq_s);
+        for (int b = 0; b < EQ_MAXB; b++) r->eq_applied[b] = b < r->eq_n ? 999 : 0;
+    }
+    for (int b = 0; b < r->eq_n; b++) {
+        float g = clampf(p[eq_param(b)], -15, 15) * clampf(p[P_EQ_ON], 0, 1);
         if (fabsf(g - r->eq_applied[b]) > 0.01f) {
-            bq_design(&r->eq_c[b], BQ_PEAK, r->fs, EQ_FREQS[b], 1.1, g);
+            bq_design(&r->eq_c[b], BQ_PEAK, r->fs, EQ_MODES[eq_mode].f[b], EQ_MODES[eq_mode].q, g);
             r->eq_applied[b] = g;
         }
     }
@@ -636,8 +653,9 @@ static LADSPA_Handle instantiate_n(unsigned long rate, unsigned nout)
         bq_design(&r->ieq_bp[b], BQ_BP, r->fs, EQ_FREQS[b], 1.4, 0);
         r->ieq_ms[b] = 1e-6f;
         r->ieq_applied[b] = 0;
-        r->eq_applied[b] = 999;
     }
+    for (int b = 0; b < EQ_MAXB; b++) r->eq_applied[b] = 0;
+    r->eq_mode_applied = -1; r->eq_n = 0;
     r->tube_dc_a = 1.0f - op_coef(r->fs, 8);
     r->bs_att = tc_coef(r->fs, 0.002, 1); r->bs_rel = tc_coef(r->fs, 0.06, 1);
     r->bs_fa = tc_coef(r->fs, 0.0008, 1); r->bs_fr = tc_coef(r->fs, 0.03, 1);
@@ -794,7 +812,7 @@ static void run(LADSPA_Handle h, unsigned long n)
                     }
             }
 
-            for (int b = 0; b < NBANDS; b++) {
+            for (int b = 0; b < r->eq_n; b++) {
                 if (r->eq_applied[b] == 0) continue;
                 L = bq(&r->eq_c[b], &r->eq_s[0][b], L);
                 R = bq(&r->eq_c[b], &r->eq_s[1][b], R);

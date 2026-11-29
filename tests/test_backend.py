@@ -188,6 +188,7 @@ class EffectResetTests(unittest.TestCase):
                             stateChanged=SimpleNamespace(emit=Mock()), applied=[])
         c._apply = lambda values: (c.applied.append(dict(values)), params.update(values))
         c._profile_reference = MethodType(Backend._profile_reference, c)
+        c._eq_mode = MethodType(Backend._eq_mode, c)
         return c, ref
 
     def test_reset_restores_only_that_effect_to_the_profile(self):
@@ -215,6 +216,45 @@ class EffectResetTests(unittest.TestCase):
         Backend.resetEffect(c, ["corr_on", "corr_preamp", "not_a_param", "sysvol_db"])
         self.assertEqual(c.applied, [])
         self.assertEqual(c._params["corr_preamp"], -6.5)
+
+
+class DetailedEqTests(unittest.TestCase):
+    def controller(self, mode=0, **gains):
+        params = dict(presets.DEFAULTS, eq_mode=mode, **gains)
+        c = SimpleNamespace(_params=params, _state={"profile": "Dynamic", "device": "headphones"},
+                            profile="Dynamic", deviceMode="headphones", stateChanged=SimpleNamespace(emit=Mock()))
+        c._apply = params.update
+        c._eq_mode = MethodType(Backend._eq_mode, c)
+        return c
+
+    def test_switching_modes_carries_the_curve(self):
+        c = self.controller(0, eq7=6.0)                 # +6 dB at 4 kHz on the 10-band EQ
+        Backend.setEqMode(c, 2)
+        self.assertEqual(c._params["eq_mode"], 2)
+        f31 = presets.EQ_MODES[2]["freqs"]
+        self.assertEqual(c._params[f"eq{f31.index(4000)}"], 6.0)
+        self.assertGreater(c._params[f"eq{f31.index(3150)}"], 3)
+        self.assertEqual(c._params[f"eq{f31.index(1000)}"], 0)
+        Backend.setEqMode(c, 0)                         # and back: 4 kHz is still +6, extra bands cleared
+        self.assertEqual(c._params["eq7"], 6.0)
+        self.assertTrue(all(c._params[f"eq{i}"] == 0 for i in range(10, 31)))
+
+    def test_presets_and_profiles_follow_the_mode_without_changing_it(self):
+        c = self.controller(2)
+        Backend.applyEq(c, "Bass Boost")
+        self.assertEqual(c._params["eq_mode"], 2)
+        self.assertEqual(c._params["eq0"], 6)                  # 20 Hz holds the lowest preset point
+        self.assertEqual(c._params["eq30"], 0)                 # 20 kHz is flat in Bass Boost
+        values = presets.profile_params("Movie", "headphones", 2)
+        self.assertNotIn("eq_mode", values)                    # profiles never switch the layout
+        self.assertEqual(len([k for k in values if k.startswith("eq") and k[2:].isdigit()]), 31)
+
+    def test_invalid_mode_is_ignored(self):
+        c = self.controller(1)
+        Backend.setEqMode(c, 7)
+        self.assertEqual(c._params["eq_mode"], 1)
+        c._params["eq_mode"] = float("nan")
+        self.assertEqual(Backend._eq_mode(c), 0)
 
 
 class AppearanceTests(unittest.TestCase):

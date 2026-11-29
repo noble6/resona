@@ -4,7 +4,8 @@ import math
 from . import presets
 
 PARAM_LIMITS = {name: (0, 1) for name in presets.DEFAULTS}
-PARAM_LIMITS.update({f"eq{i}": (-15, 15) for i in range(10)})
+PARAM_LIMITS.update({f"eq{i}": (-15, 15) for i in range(31)})
+PARAM_LIMITS["eq_mode"] = (0, 2)
 PARAM_LIMITS.update({
     "preamp": (-24, 12), "output": (-24, 12), "bass_freq": (40, 250),
     "stage_width": (0, 2), "lev_target": (-30, -6), "lim_ceil": (-12, 0),

@@ -5,6 +5,7 @@ import "../components"
 Page {
     id: page
     title: "Equalizer"
+    readonly property int mode: Math.round(audio.params.eq_mode || 0)
     subtitle: "Drag the points. Double-click to zero a band. Arrow keys for fine steps."
     headerRight: [
         Row {
@@ -15,6 +16,26 @@ Page {
         },
         Btn { text: "Reset"; icon: "reset"; variant: "outlined"; onClicked: audio.resetEq() }
     ]
+
+    RowLayout {
+        width: parent.width
+        spacing: 20
+        Column {
+            Layout.fillWidth: true
+            spacing: 2
+            Label { text: "Bands"; role: "titleM"; emphasized: true }
+            Label { text: page.mode === 0 ? "Quick and musical" : page.mode === 1 ? "Two bands per octave and a bit"
+                                                                                  : "Every third of an octave, for precise tuning (3.15 kHz, 6.3 kHz…)"
+                    role: "body"; color: Theme.inkVariant }
+        }
+        ButtonGroup {
+            Layout.preferredWidth: 420
+            itemHeight: 44
+            current: audio.eqModes[page.mode] || ""
+            model: audio.eqModes.map(m => ({ key: m, label: m }))
+            onPicked: (k) => audio.setEqMode(audio.eqModes.indexOf(k))
+        }
+    }
 
     Flow {
         width: parent.width
@@ -45,6 +66,9 @@ Page {
             model: audio.eqFreqs
             delegate: Label {
                 required property var modelData
+                required property int index
+                // 31 bands: label every other band so the scale stays readable
+                visible: page.mode < 2 || index % 2 === 0
                 x: 28 + graph.fx(modelData) - width / 2
                 y: parent.height - 44
                 text: modelData >= 1000 ? (modelData / 1000) + "k" : modelData

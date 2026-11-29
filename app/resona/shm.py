@@ -57,6 +57,8 @@ PARAMS = [
     "layout",
     # v2.1
     "bass_type",
+    # v2.5: detailed EQ
+    "eq_mode", *[f"eq{i}" for i in range(10, 31)],
 ]
 INDEX = {n: i for i, n in enumerate(PARAMS)}
 
