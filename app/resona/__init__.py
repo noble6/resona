@@ -1,2 +1,2 @@
 """Resona: open spatial sound engine for Linux."""
-__version__ = "2.4.0"
+__version__ = "2.5.0"
