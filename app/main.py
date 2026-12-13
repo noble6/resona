@@ -16,9 +16,10 @@ from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QIcon, QSurface
 from PySide6.QtNetwork import QLocalServer, QLocalSocket  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 from PySide6.QtQuick import QQuickWindow  # noqa: E402
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon  # noqa: E402
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon  # noqa: E402
 
 from resona.backend import Backend  # noqa: E402
+from resona.tray import build_tray_menu  # noqa: E402
 
 APP_ID = f"resona-{os.getuid()}"
 
@@ -104,22 +105,7 @@ def main() -> int:
     if QSystemTrayIcon.isSystemTrayAvailable() and not shot_dir:
         tray = QSystemTrayIcon(app.windowIcon())
         tray.setToolTip("Resona")
-        menu = QMenu()
-        menu.addAction("Open Resona", show)
-        toggle = menu.addAction("Effects on")
-        toggle.setCheckable(True)
-
-        def sync():
-            toggle.setChecked(bool(backend.params.get("enable", 1)))
-        backend.paramsChanged.connect(sync)
-        sync()
-        toggle.toggled.connect(lambda on: backend.setEnabled(on))
-        prof = menu.addMenu("Sound profile")
-        for p in backend.profiles:
-            prof.addAction(p["name"], lambda n=p["name"]: backend.applyProfile(n))
-        menu.addSeparator()
-        menu.addAction("Quit", app.quit)
-        tray.setContextMenu(menu)
+        tray.setContextMenu(build_tray_menu(backend, show, app.quit))
         tray.activated.connect(lambda r: show() if r == QSystemTrayIcon.ActivationReason.Trigger else None)
         tray.show()
     win.setProperty("closeToTray", tray is not None)

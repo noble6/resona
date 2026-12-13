@@ -1,7 +1,9 @@
 """Headless keyboard regressions for the custom controls."""
 import os
+import sys
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Property, QCoreApplication, QObject, QPointF, Qt
@@ -11,8 +13,12 @@ from PySide6.QtQuick import QQuickItem
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-COMPONENTS = (Path(__file__).resolve().parents[1] / "app/qml/components").as_uri()
-PAGES = (Path(__file__).resolve().parents[1] / "app/qml/pages").as_uri()
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "app"))
+from resona import tray  # noqa: E402
+
+COMPONENTS = (ROOT / "app/qml/components").as_uri()
+PAGES = (ROOT / "app/qml/pages").as_uri()
 
 
 class KeyboardTests(unittest.TestCase):
@@ -196,6 +202,74 @@ class KeyboardTests(unittest.TestCase):
         same = self.load('''EffectCard { objectName: "control"; width: 380; title: "Clarity"
                                          resetKeys: ["bass_on"] }''', audio=audio, width=400)
         self.assertFalse(same.property("changed"))
+
+
+class TrayMenuTests(unittest.TestCase):
+    class Signal:
+        def __init__(self):
+            self.slots = []
+
+        def connect(self, slot):
+            self.slots.append(slot)
+
+        def emit(self):
+            for slot in self.slots:
+                slot()
+
+    def backend(self):
+        class Backend:
+            def __init__(self):
+                self.params = {"enable": 1}
+                self.profiles = [{"name": "Dynamic"}, {"name": "Movie"}]
+                self.userPresets = ["Warm room", "Late night"]
+                self.paramsChanged = TrayMenuTests.Signal()
+                self.presetsChanged = TrayMenuTests.Signal()
+                self.loaded, self.applied, self.enabled = [], [], []
+
+            def setEnabled(self, on):
+                self.enabled.append(on)
+
+            def applyProfile(self, name):
+                self.applied.append(name)
+
+            def loadPreset(self, name):
+                self.loaded.append(name)
+
+        return Backend()
+
+    @classmethod
+    def setUpClass(cls):
+        app = QCoreApplication.instance()
+        if app is not None and not isinstance(app, QGuiApplication):
+            raise RuntimeError("tray tests need a GUI application; run them in a separate process")
+        cls.app = app or QApplication([])
+
+    def test_my_presets_are_reachable_from_the_panel_indicator(self):
+        backend, show, quit_app = self.backend(), Mock(), Mock()
+        menu = tray.build_tray_menu(backend, show, quit_app)
+        presets = next(action.menu() for action in menu.actions() if action.text() == "My presets")
+        self.assertEqual([action.text() for action in presets.actions()], ["Warm room", "Late night"])
+        presets.actions()[1].trigger()
+        self.assertEqual(backend.loaded, ["Late night"])
+        backend.userPresets = []
+        backend.presetsChanged.emit()
+        self.assertEqual([action.text() for action in presets.actions()], ["No saved presets"])
+        self.assertFalse(presets.actions()[0].isEnabled())
+
+    def test_menu_actions_keep_working(self):
+        backend, show, quit_app = self.backend(), Mock(), Mock()
+        menu = tray.build_tray_menu(backend, show, quit_app)
+        profile = next(action.menu() for action in menu.actions() if action.text() == "Sound profile")
+        profile.actions()[1].trigger()
+        self.assertEqual(backend.applied, ["Movie"])
+        backend.params["enable"] = 0
+        backend.paramsChanged.emit()
+        toggle = next(action for action in menu.actions() if action.text() == "Effects on")
+        self.assertFalse(toggle.isChecked())
+        toggle.trigger()
+        self.assertEqual(backend.enabled, [True])
+        menu.actions()[-1].trigger()
+        quit_app.assert_called_once_with()
 
 
 if __name__ == "__main__":

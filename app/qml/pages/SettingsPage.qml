@@ -259,7 +259,8 @@ Page {
                 M3Switch { Accessible.name: "Reduce decorative motion"; checked: audio.reducedMotion
                            onToggled: (v) => audio.setReducedMotion(v) }
             }
-            Row {
+            Flow {
+                Layout.fillWidth: true
                 spacing: 14
                 Repeater {
                     model: audio.accents
