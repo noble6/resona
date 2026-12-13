@@ -21,11 +21,13 @@ def build_tray_menu(backend, show, quit_action) -> QMenu:
     sync()
     toggle.toggled.connect(lambda on: backend.setEnabled(on))
 
-    profiles = menu.addMenu("Sound profile")
+    profiles = QMenu("Sound profile", menu)
+    menu.addMenu(profiles)
     for profile in backend.profiles:
         profiles.addAction(profile["name"], lambda name=profile["name"]: backend.applyProfile(name))
 
-    presets = menu.addMenu("My presets")
+    presets = QMenu("My presets", menu)
+    menu.addMenu(presets)
 
     def fill_presets():
         presets.clear()
