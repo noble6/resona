@@ -19,9 +19,15 @@ class ValidationTests(unittest.TestCase):
                      {"params": {"eq0": float("nan")}}, {"params": {"eq0": 100}},
                      {"device_memory": {"sink": []}}, {"app_rules": []},
                      {"correction": {"filters": [None]}}, {"ir": {"path": []}},
+                     {"eq_curve": [0.0] * (presets.EQ_CURVE_POINTS - 1)},
+                     {"eq_curve": [float("nan")] * presets.EQ_CURVE_POINTS},
                      {"update_last": float("inf")}):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 validation.state(data)
+
+    def test_eq_curve_round_trips_on_the_shared_grid(self):
+        curve = [float(i % 5) for i in range(presets.EQ_CURVE_POINTS)]
+        self.assertEqual(validation.state({"eq_curve": curve})["eq_curve"], curve)
 
     def test_invalid_filter_values_are_rejected(self):
         for field in ("freq", "gain", "q"):

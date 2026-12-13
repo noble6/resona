@@ -72,6 +72,11 @@ def snapshot(data):
             raise ValueError(f"unknown {key}")
     if "modified" in data and not isinstance(data["modified"], bool):
         raise ValueError("modified must be a boolean")
+    if "eq_curve" in data:
+        curve = data["eq_curve"]
+        if not isinstance(curve, list) or len(curve) != presets.EQ_CURVE_POINTS:
+            raise ValueError("eq_curve must match the shared EQ grid")
+        result["eq_curve"] = [number(v, -120, 120) for v in curve]
     if "correction" in data:
         result["correction"] = correction(data["correction"])
     return result

@@ -14,7 +14,7 @@ from PySide6.QtCore import QCoreApplication, QEventLoop, QThread, QTimer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from resona.backend import Backend
-from resona import persistence, presets
+from resona import eqcurve, persistence, presets
 from resona.updates import UpdateController
 
 
@@ -224,20 +224,38 @@ class DetailedEqTests(unittest.TestCase):
         c = SimpleNamespace(_params=params, _state={"profile": "Dynamic", "device": "headphones"},
                             profile="Dynamic", deviceMode="headphones", stateChanged=SimpleNamespace(emit=Mock()))
         c._apply = params.update
-        c._eq_mode = MethodType(Backend._eq_mode, c)
+        for name in ("_eq_mode", "_eq_bands", "_set_eq_curve", "_eq_curve"):
+            setattr(c, name, MethodType(getattr(Backend, name), c))
         return c
 
-    def test_switching_modes_carries_the_curve(self):
+    def bands(self, c):
+        return [c._params[f"eq{i}"] for i in range(len(presets.EQ_MODES[Backend._eq_mode(c)]["freqs"]))]
+
+    def test_switching_modes_preserves_the_curve(self):
         c = self.controller(0, eq7=6.0)                 # +6 dB at 4 kHz on the 10-band EQ
+        original = eqcurve.response(0, self.bands(c))
         Backend.setEqMode(c, 2)
         self.assertEqual(c._params["eq_mode"], 2)
+        fitted = eqcurve.response(2, self.bands(c))
+        self.assertLess(max(abs(fitted - original)), 0.5)
         f31 = presets.EQ_MODES[2]["freqs"]
-        self.assertEqual(c._params[f"eq{f31.index(4000)}"], 6.0)
-        self.assertGreater(c._params[f"eq{f31.index(3150)}"], 3)
-        self.assertEqual(c._params[f"eq{f31.index(1000)}"], 0)
+        self.assertGreater(c._params[f"eq{f31.index(4000)}"], 2)
+        self.assertGreater(c._params[f"eq{f31.index(3150)}"], 1)
+        self.assertLess(abs(c._params[f"eq{f31.index(1000)}"]), 0.15)
         Backend.setEqMode(c, 0)                         # and back: 4 kHz is still +6, extra bands cleared
-        self.assertEqual(c._params["eq7"], 6.0)
+        self.assertAlmostEqual(c._params["eq7"], 6.0, places=2)
         self.assertTrue(all(c._params[f"eq{i}"] == 0 for i in range(10, 31)))
+
+    def test_switching_away_and_back_keeps_a_narrow_band(self):
+        c = self.controller(1, eq3=-6.0)                # 100 Hz on the 15-band layout
+        original = eqcurve.response(1, self.bands(c))
+        Backend.setEqMode(c, 0)
+        coarse = eqcurve.response(0, self.bands(c))
+        self.assertLess(max(abs(coarse - original)), 2.5)
+        Backend.setEqMode(c, 1)                         # returning must not erode the dip
+        self.assertAlmostEqual(c._params["eq3"], -6.0, places=1)
+        self.assertLess(max(abs(eqcurve.response(1, self.bands(c)) - original)), 0.1)
+        self.assertTrue(all(abs(c._params[f"eq{i}"]) < 0.1 for i in range(15) if i != 3))
 
     def test_presets_and_profiles_follow_the_mode_without_changing_it(self):
         c = self.controller(2)

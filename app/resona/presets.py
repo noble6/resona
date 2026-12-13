@@ -38,6 +38,8 @@ EQ_MODES = [
                                    20000], "q": 3.2},
 ]
 EQ_MAX_BANDS = 31
+# Dense grid that stores the continuous EQ response across band-layout switches.
+EQ_CURVE_POINTS = 160
 
 
 def eq_resample(freqs: list, gains: list, target: list) -> list[float]:

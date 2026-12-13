@@ -11,7 +11,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
-from resona import __version__, correction, hardware, presets, shm, updater  # noqa: E402
+from resona import __version__, correction, eqcurve, hardware, presets, shm, updater  # noqa: E402
 
 fails = 0
 
@@ -103,6 +103,17 @@ src = (ROOT / "engine" / "resona_dsp.c").read_text()
 check(src.count("BASS_BALANCED, BASS_SUB, BASS_PUNCHY, BASS_WARM") == 1 and len(presets.BASS_TYPES) == 4,
       "bass types mirror the engine voicings")
 check(all(0 <= p[2].get("bass_type", 0) < 4 for p in presets.PROFILES.values()), "profiles use valid bass types")
+
+# every band layout can render and recover a continuous curve
+for mode in range(len(presets.EQ_MODES)):
+    gains = [(-1 if i % 2 else 1) * (i % 7) * 1.5 for i in range(len(presets.EQ_MODES[mode]["freqs"]))]
+    curve = eqcurve.response(mode, gains)
+    fitted = eqcurve.fit_bands(curve, mode)
+    check(len(fitted) == len(gains) and max(abs(eqcurve.response(mode, fitted) - curve)) < 0.05,
+          f"{presets.EQ_MODES[mode]['name']}: fit recovers its own response")
+curve = eqcurve.response(1, [0, 0, 0, -6] + [0] * 11)
+fitted = eqcurve.fit_bands(curve, 0)
+check(max(abs(eqcurve.response(0, fitted) - curve)) < 2.5, "10-band layout approximates a narrow 15-band dip")
 
 # shared memory is safe to touch after close (late UI writes during shutdown used to segfault)
 with tempfile.TemporaryDirectory() as d:

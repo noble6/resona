@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import Property, QObject, QProcess, QTimer, QUrl, Signal, Slot
 
-from . import __version__, correction, correction_model, hardware, persistence, pipeline, presets, validation
+from . import __version__, correction, correction_model, eqcurve, hardware, persistence, pipeline, presets, validation
 from .shm import SharedState
 from .desktop import exec_line
 from .updates import UpdateController
@@ -24,12 +24,13 @@ AUTOSTART = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") /
 
 EQ_FREQS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
 N_BANDS = 56
-CURVE_FREQS = np.geomspace(20, 20000, 160)
-ACCENTS = ["#8B5CF6", "#FF5E7E", "#22D3B6", "#FFB224", "#3BA9FF", "#FF7A45", "#A6E22E"]
+CURVE_FREQS = eqcurve.CURVE_FREQS
+ACCENTS = ["#8B5CF6", "#FF5E7E", "#22D3B6", "#FFB224", "#3BA9FF", "#FF7A45", "#A6E22E",
+           "#7BA7BC", "#8FB09A", "#C08FA2", "#C2A878", "#9A8FBF", "#7FA8A0"]
 
 
 def peaking_db(freqs, f0, gain, q=1.1, fs=48000.0):
-    return correction.response_db([{"type": "PK", "freq": f0, "gain": gain, "q": q}], freqs, fs)
+    return eqcurve.peaking_db(freqs, f0, gain, q, fs)
 
 
 def is_laptop() -> bool:
@@ -185,9 +186,13 @@ class Backend(QObject):
         self._save_timer.start()
 
     def _snapshot(self) -> dict:
-        return {"params": {k: self._params[k] for k in presets.SOUND_KEYS},
+        snap = {"params": {k: self._params[k] for k in presets.SOUND_KEYS},
                 "profile": self.profile, "device": self.deviceMode, "modified": self.modified,
                 "eq_preset": self.eqPreset}
+        curve = self._state.get("eq_curve")
+        if isinstance(curve, list) and len(curve) == len(CURVE_FREQS):
+            snap["eq_curve"] = list(curve)
+        return snap
 
     def _restore(self, snap: dict):
         self._state["profile"] = snap.get("profile", "Dynamic")
@@ -195,6 +200,8 @@ class Backend(QObject):
         self._state["modified"] = snap.get("modified", False)
         self._state["eq_preset"] = snap.get("eq_preset", "Flat")
         self._apply({k: v for k, v in snap.get("params", {}).items() if k in presets.SOUND_KEYS})
+        if snap.get("eq_curve") is not None:
+            self._set_eq_curve(snap["eq_curve"])
         self.stateChanged.emit()
 
     # ------------------------------------------------------------------ engine
@@ -939,14 +946,47 @@ class Backend(QObject):
             self.metersChanged.emit()
 
     # ------------------------------------------------------------------ EQ curve
+    def _eq_bands(self, mode: int | None = None) -> list[float]:
+        mode = self._eq_mode() if mode is None else mode
+        return [float(self._params.get(f"eq{i}", 0.0)) for i in range(len(presets.EQ_MODES[mode]["freqs"]))]
+
+    def _eq_curve(self) -> np.ndarray:
+        """The continuous curve every band layout renders from."""
+        curve = self._state.get("eq_curve")
+        if isinstance(curve, list) and len(curve) == len(CURVE_FREQS):
+            try:
+                values = np.asarray([float(v) for v in curve], dtype=float)
+            except (TypeError, ValueError):
+                pass
+            else:
+                if np.isfinite(values).all():
+                    return values
+        return eqcurve.response(self._eq_mode(), self._eq_bands())
+
+    def _set_eq_curve(self, curve):
+        if not isinstance(curve, list) or len(curve) != len(CURVE_FREQS):
+            return
+        try:
+            values = [float(v) for v in curve]
+        except (TypeError, ValueError):
+            return
+        if all(np.isfinite(v) for v in values):
+            self._state["eq_curve"] = [round(v, 3) for v in values]
+
+    def _remember_eq_curve(self):
+        self._set_eq_curve(eqcurve.response(self._eq_mode(), self._eq_bands()).tolist())
+
+    def _bend_eq_curve(self, index: int, delta: float):
+        """Move one band's contribution without discarding detail from other layouts."""
+        mode = presets.EQ_MODES[self._eq_mode()]
+        if abs(delta) < 1e-9 or not 0 <= index < len(mode["freqs"]):
+            return
+        curve = self._eq_curve() + delta * eqcurve.peaking_db(CURVE_FREQS, mode["freqs"][index], 1.0, mode["q"])
+        self._set_eq_curve(curve.tolist())
+
     def _recompute_curve(self):
-        total = np.zeros_like(CURVE_FREQS)
-        if self._params.get("eq_on", 1):
-            mode = presets.EQ_MODES[self._eq_mode()]
-            for i, f in enumerate(mode["freqs"]):
-                g = float(self._params.get(f"eq{i}", 0))
-                if abs(g) > 1e-4:
-                    total += peaking_db(CURVE_FREQS, f, g, mode["q"])
+        total = eqcurve.response(self._eq_mode(), self._eq_bands()) if self._params.get("eq_on", 1) \
+            else np.zeros_like(CURVE_FREQS)
         self._curve = total.round(3).tolist()
         self.curveChanged.emit()
 
@@ -963,6 +1003,8 @@ class Backend(QObject):
             validation.params({name: value})
         except ValueError:
             return
+        if name.startswith("eq") and name[2:].isdigit():
+            self._bend_eq_curve(int(name[2:]), float(value) - float(self._params.get(name, 0.0)))
         self._params[name] = value
         self.shm.write({name: value})
         if name == "corr_on":
@@ -992,6 +1034,8 @@ class Backend(QObject):
         self.shm.write(values)
         if "corr_on" in values:
             self._push_correction()
+        if any(k == "eq_mode" or (k.startswith("eq") and k[2:].isdigit()) for k in values):
+            self._remember_eq_curve()
         self._recompute_curve()
         self.paramsChanged.emit()
         self._touch()
@@ -1062,11 +1106,12 @@ class Backend(QObject):
         old = self._eq_mode()
         if not 0 <= mode < len(presets.EQ_MODES) or mode == old:
             return
-        src = presets.EQ_MODES[old]["freqs"]
-        gains = [float(self._params.get(f"eq{i}", 0)) for i in range(len(src))]
-        bands = presets.eq_resample(src, gains, presets.EQ_MODES[mode]["freqs"])
+        curve = self._eq_curve()
+        bands = eqcurve.fit_bands(curve, mode)
         bands += [0.0] * (presets.EQ_MAX_BANDS - len(bands))
         self._apply({f"eq{i}": g for i, g in enumerate(bands)} | {"eq_mode": mode})
+        # Keep the detailed curve: a later switch back must not lose narrow bands.
+        self._state["eq_curve"] = [round(float(v), 3) for v in curve]
 
     @Property("QVariantList", constant=True)
     def eqModes(self):
