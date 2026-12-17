@@ -15,6 +15,7 @@ with a Material 3 Expressive interface.
 ![PipeWire](https://img.shields.io/badge/PipeWire-native-22D3B6)
 ![DSP](https://img.shields.io/badge/DSP-C%20%C2%B7%20lock--free-FF5E7E)
 ![DSP lookahead](https://img.shields.io/badge/DSP%20lookahead-1.5%20ms-FFB224)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/nobleactual6)
 
 <img src="docs/demo.gif" width="860" alt="Resona demo: a morphing power button and a live before/after spectrum">
 
@@ -258,6 +259,10 @@ PRs are welcome, especially new profiles, translations, distro packages and DSP 
 - Inspired by what Dolby Atmos, DTS and the Android audio-mod scene (ViPER4Android, JamesDSP, LunarisDolby) offer users
 
 Resona contains **no proprietary code**. Every algorithm is implemented from scratch or from public research. Dolby, DTS and Realtek are trademarks of their respective owners; Resona is not affiliated with them.
+
+## Support
+
+If Resona made your audio better, you can [buy me a coffee](https://buymeacoffee.com/nobleactual6). It is never required: Resona stays free and open source for everyone.
 
 ## License
 
