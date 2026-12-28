@@ -275,6 +275,101 @@ class DetailedEqTests(unittest.TestCase):
         self.assertEqual(Backend._eq_mode(c), 0)
 
 
+class JackSwitchTests(unittest.TestCase):
+    """3.5 mm plugs switch the port inside one output: each jack keeps its own sound."""
+    SINK = "alsa_output.pci-0000_00_1f.3.analog-stereo"
+    LINE = {"name": "analog-output-lineout", "description": "Line Out", "headphones": False}
+    PHONES = {"name": "analog-output-headphones", "description": "Headphones", "headphones": True}
+
+    def controller(self, port, memory=None, **state):
+        c = SimpleNamespace(
+            _state={"per_device": True, "last_target": self.SINK, "device": "speakers", "profile": "Music",
+                    "device_memory": dict(memory or {}), **state},
+            _closing=False, _running=True, _busy=False, _auto_base=None, pipe=SimpleNamespace(target=self.SINK),
+            _sinks=[{"name": self.SINK, "description": "Built-in Audio", "kind": "speakers"}],
+            sound="speaker-tuned", toasts=[], profiles_applied=[], _touch=Mock())
+        c.toast = SimpleNamespace(emit=c.toasts.append)
+        c._snapshot = lambda: {"sound": c.sound, "device": c._state["device"]}
+        def restore(snap):
+            c.sound = snap["sound"]
+            c._state["device"] = snap["device"]
+        c._restore = restore
+        def apply_profile(name):
+            c.profiles_applied.append((name, c._state["device"]))
+            c.sound = f"{name}-{c._state['device']}"
+        c.applyProfile = apply_profile
+        c.profile = "Music"
+        for m in ("_check_port", "_device_kind", "_device_switched"):
+            setattr(c, m, MethodType(getattr(Backend, m), c))
+        self.port = port
+        return c
+
+    def plug(self, c, port):
+        self.port = port
+        with patch("resona.backend.pipeline.sink_port", lambda name: self.port if name == self.SINK else None), \
+                patch("resona.backend.is_laptop", return_value=False):
+            c.deviceMode = c._state["device"]
+            Backend._check_port(c)
+
+    def test_plug_unplug_replug(self):
+        line_key = f"{self.SINK}#analog-output-lineout"
+        phones_key = f"{self.SINK}#analog-output-headphones"
+        c = self.controller(self.LINE, last_device=line_key)
+
+        self.plug(c, self.PHONES)                                    # plug headphones in
+        self.assertEqual(c._state["last_device"], phones_key)
+        self.assertEqual(c._state["device"], "headphones")
+        self.assertEqual(c.profiles_applied, [("Music", "headphones")])
+        self.assertEqual(c._state["device_memory"][line_key]["sound"], "speaker-tuned")
+        self.assertIn("Headphones plugged in", c.toasts)
+
+        c.sound = "headphone-tuned"                                  # the user tunes for headphones
+        self.plug(c, self.LINE)                                      # unplug: speakers come back
+        self.assertEqual(c.sound, "speaker-tuned")
+        self.assertEqual(c._state["device"], "speakers")
+        self.assertIn("Restored your sound for Line Out", c.toasts)
+
+        self.plug(c, self.PHONES)                                    # plug again: headphone tuning returns
+        self.assertEqual(c.sound, "headphone-tuned")
+        self.assertEqual(c._state["device"], "headphones")
+
+    def test_memory_from_before_jacks_were_told_apart(self):
+        legacy = {self.SINK: {"sound": "old-speaker", "device": "speakers"}}
+        c = self.controller(self.LINE, memory=legacy)
+        with patch("resona.backend.pipeline.sink_port", return_value=self.LINE):
+            c.deviceMode = "speakers"
+            Backend._device_switched(c, None, f"{self.SINK}#analog-output-lineout")
+        self.assertEqual(c.sound, "old-speaker")                     # speaker jack inherits it
+        self.assertNotIn(self.SINK, c._state["device_memory"])
+        c2 = self.controller(self.PHONES, memory=legacy)
+        with patch("resona.backend.pipeline.sink_port", return_value=self.PHONES), \
+                patch("resona.backend.is_laptop", return_value=False):
+            c2.deviceMode = "speakers"
+            Backend._device_switched(c2, None, f"{self.SINK}#analog-output-headphones", jack=self.PHONES)
+        self.assertEqual(c2._state["device"], "headphones")          # headphones never get speaker sound
+        self.assertIn(self.SINK, c2._state["device_memory"])
+
+    def test_nothing_happens_without_a_real_jack_change(self):
+        line_key = f"{self.SINK}#analog-output-lineout"
+        c = self.controller(self.LINE, last_device=line_key)
+        self.plug(c, self.LINE)                                      # volume change, same jack
+        self.assertEqual((c.toasts, c.profiles_applied), ([], []))
+        c._busy = True
+        self.plug(c, self.PHONES)                                    # engine restarting: leave it
+        self.assertEqual(c._state["last_device"], line_key)
+        c._busy, c._running = False, False
+        self.plug(c, self.PHONES)
+        self.assertEqual(c._state["last_device"], line_key)
+
+    def test_per_device_off_only_tracks_the_jack(self):
+        line_key = f"{self.SINK}#analog-output-lineout"
+        c = self.controller(self.LINE, last_device=line_key, per_device=False)
+        self.plug(c, self.PHONES)
+        self.assertEqual(c._state["last_device"], f"{self.SINK}#analog-output-headphones")
+        self.assertEqual(c.profiles_applied, [])
+        self.assertEqual(c._state["device"], "speakers")
+
+
 class AppearanceTests(unittest.TestCase):
     def test_reduced_motion_is_saved_and_notified(self):
         controller = SimpleNamespace(_state={}, stateChanged=SimpleNamespace(emit=Mock()), _touch=Mock())
@@ -302,6 +397,8 @@ class ShutdownTests(unittest.TestCase):
         for name in ("_recompute_curve", "_push_correction", "_refresh_sinks", "refreshHardware", "_save"):
             self.stack.enter_context(patch.object(Backend, name))
         self.backend = Backend()
+        # one output device: with none at all the engine (correctly) waits instead of starting
+        self.backend._sinks = [{"name": "test_out", "description": "Test output", "kind": "speakers"}]
         self.addCleanup(self.backend.shutdown)
 
     def pump(self, milliseconds=30):
@@ -338,6 +435,25 @@ class ShutdownTests(unittest.TestCase):
         self.backend.shutdown()
         self.pipe.stop.assert_called_once_with(restore_default=True)
         self.backend.shm.close.assert_called_once_with()
+
+    def test_no_output_device_waits_instead_of_starting_without_a_target(self):
+        self.backend._busy = False
+        self.backend._sinks = []
+        self.pipe.spawn.reset_mock()
+        self.backend.startEngine()
+        self.pipe.spawn.assert_not_called()
+        self.assertTrue(self.backend._waiting_output)
+        self.assertEqual(self.backend.status, "Waiting for an output device")
+        self.assertTrue(self.backend._wait_timer.isActive())
+        self.backend._running = True
+        self.backend._check_engine()                       # waiting is not a crash
+        self.assertEqual(self.backend._restarts, 0)
+        self.backend._sinks = [{"name": "test_out", "description": "Test output", "kind": "speakers"}]
+        self.backend._retry_waiting()                      # the device came back
+        self.pipe.spawn.assert_called_once()
+        self.assertEqual(self.pipe.spawn.call_args.args[0], "test_out")
+        self.assertFalse(self.backend._waiting_output)
+        self.assertFalse(self.backend._wait_timer.isActive())
 
     def test_inflight_readiness_cannot_revive_backend_after_shutdown(self):
         entered, release, delivered = threading.Event(), threading.Event(), threading.Event()
@@ -815,7 +931,7 @@ class CaptureFailureTests(unittest.TestCase):
 class WatchdogTests(unittest.TestCase):
     def controller(self, running=True, ready_since=100.0, restarts=5):
         return SimpleNamespace(
-            _closing=False, _busy=False, _running=True, _ready_since=ready_since,
+            _closing=False, _busy=False, _waiting_output=False, _running=True, _ready_since=ready_since,
             _restarts=restarts, pipe=SimpleNamespace(running=running), startEngine=Mock(),
             toast=SimpleNamespace(emit=Mock()), stateChanged=SimpleNamespace(emit=Mock()),
         )

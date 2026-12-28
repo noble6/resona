@@ -27,6 +27,10 @@ cleanup() {
         kill "${pids[@]}" 2>/dev/null || true
         wait "${pids[@]}" 2>/dev/null || true
     fi
+    # daemons started by test_server_restart_live.py after it restarted the server
+    if [[ -f "$runtime/extra-pids" ]]; then
+        kill $(cat "$runtime/extra-pids") 2>/dev/null || true
+    fi
     rm -rf "$runtime"
     exit "$rc"
 }
@@ -64,6 +68,7 @@ wait_for_test_sink ci_hardware
 wait_for_test_sink ci_other
 pactl set-default-sink ci_hardware
 export RESONA_PRIVATE_PIPEWIRE=1
+export RESONA_TEST_SERVER_PIDS="${pids[*]}" RESONA_TEST_RUNTIME="$runtime"
 
 python3 tests/test_pipewire.py
 python3 tests/test_capture_live.py
@@ -76,3 +81,6 @@ RESONA_SCREENSHOT="$runtime/screenshots" RESONA_SHM="$runtime/ui-shm" \
 if grep -E 'qml:|Error:' "$runtime/ui.log"; then
     exit 1
 fi
+
+# last: it restarts the private server, which the suites above rely on
+python3 tests/test_server_restart_live.py

@@ -68,7 +68,8 @@ A second engine for your voice. Turn it on and apps like Discord, Zoom or OBS pi
 
 ### Smart, like a phone
 
-- **Per-device memory.** Headphones, speakers, HDMI and Bluetooth each keep their own sound
+- **Per-device memory.** Headphones, speakers, HDMI and Bluetooth each keep their own sound. Plugging headphones into a 3.5 mm jack switches to your headphone sound, and unplugging brings your speaker sound back
+- **Survives audio restarts.** If PipeWire restarts ("Restart audio", an update, a crash), Resona rebuilds its sound and microphone and takes your outputs back by itself
 - **Per-app profiles.** Movie for mpv/VLC, Music for Spotify, Gaming for Steam/Wine, Voice for Discord, and you can add your own
 - **Catches every app.** Games that open your speakers directly (FMOD/Wwise titles such as War Thunder) get routed through Resona automatically, so effects and the volume keys apply to them too
 - **Follows your output.** Plug in headphones or switch devices from the tray and Resona moves with you

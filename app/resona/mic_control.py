@@ -48,6 +48,7 @@ class MicController(QObject):
         self._last_hb, self._last_hb_change, self._active = 0, 0.0, False
         self._restarts = 0
         self._quiet_until = 0.0
+        self._next_node_check = 0.0
         self._test = "idle"
         rt = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/resona-{os.getuid()}"
         self._test_file = Path(rt) / "resona" / "mic-test.wav"
@@ -145,6 +146,7 @@ class MicController(QObject):
         if active != self._active:
             self._active = active
             self._set_status("Processing your voice" if active else "Ready")
+        self._node_check()
         if not visible:
             return
         m = self.shm.meters() if active else dict(in_peak=0.0, out_peak=0.0, nr_db=0.0, agc_db=0.0)
@@ -157,6 +159,27 @@ class MicController(QObject):
             self._meters = new
             self.metersChanged.emit()
 
+    def server_restarted(self):
+        """The sound server restarted: our engine process may live on with its node gone."""
+        self._node_check(force=True)
+
+    def _node_check(self, force: bool = False):
+        now = time.monotonic()
+        if self._closing or not self._running or self._busy or (not force and now < self._next_node_check):
+            return
+        self._next_node_check = now + 5.0
+
+        def done(exists):
+            if self._closing or not self._running or self._busy or exists is True:
+                return
+            claimed = self.pipe.claimed_default
+            self.pipe.stop(restore_default=False)     # a live process with no node left
+            self._running = self._active = False
+            self.toast.emit("Microphone engine lost its connection, restarting")
+            self._sources = mic.list_sources()
+            self._start(make_default=claimed or None)
+        self._async(lambda: mic.source_exists(self.pipe.mic_name), done)
+
     def sources_changed(self):
         """Capture devices or the system default input changed (USB mic, headset, system settings)."""
         def look():
@@ -168,6 +191,9 @@ class MicController(QObject):
             sources, default = res
             self._sources = sources
             self.changed.emit()
+            if self._cfg["on"] and not self._running and not self._busy and sources:
+                self._start()                  # it was waiting for a microphone to appear
+                return
             if not self._running or self._busy:
                 return
             names = [s["name"] for s in sources]

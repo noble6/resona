@@ -89,6 +89,7 @@ class Backend(QObject):
         self._processing = False
         self._restarts = 0
         self._ready_since: float | None = None
+        self._waiting_output = False
         self._ticks = 0
         self._curve = [0.0] * len(CURVE_FREQS)
         self._corr_curve = [0.0] * len(CURVE_FREQS)
@@ -110,10 +111,15 @@ class Backend(QObject):
 
         self._save_timer = QTimer(self, singleShot=True, interval=600, timeout=self._save)
         self._vol_timer = QTimer(self, singleShot=True, interval=60, timeout=self._sync_volume)
+        # a 3.5 mm plug switches the jack inside the same output; that arrives as a sink change
+        self._port_timer = QTimer(self, singleShot=True, interval=400, timeout=self._check_port)
         self._evt_timer = QTimer(self, singleShot=True, interval=250, timeout=self._on_server_event)
         self._hw_timer = QTimer(self, singleShot=True, interval=700, timeout=self.refreshHardware)
         self._app_timer = QTimer(self, singleShot=True, interval=500, timeout=self._scan_apps)
         self._ir_timer = QTimer(self, singleShot=True, interval=700, timeout=self.startEngine)
+        # retry while no output device exists; its own timer so a pending retry is dropped,
+        # not queued, once a real start begins (a queued one would restart the engine again)
+        self._wait_timer = QTimer(self, singleShot=True, interval=1500, timeout=self._retry_waiting)
         self._anim = QTimer(self, interval=33, timeout=self._tick)
         self._anim.start()
         self._watchdog = QTimer(self, interval=1500, timeout=self._check_engine)
@@ -122,10 +128,9 @@ class Backend(QObject):
 
         self._sub = QProcess(self)
         self._sub.readyReadStandardOutput.connect(self._on_pactl_event)
-        if shutil.which("stdbuf"):  # pactl block-buffers when piped
-            self._sub.start("stdbuf", ["-oL", "pactl", "subscribe"])
-        else:
-            self._sub.start("pactl", ["subscribe"])
+        self._sub.finished.connect(self._on_sub_finished)
+        self._sub_failures = 0
+        self._start_sub()
 
         self._refresh_sinks()
         self.refreshHardware()
@@ -213,7 +218,21 @@ class Backend(QObject):
             self._ir_timer.start()  # try again once the current start settles
             return
         self._start_output_request = self._output_request
+        if not os.environ.get("RESONA_TEST_TARGET"):
+            self._refresh_sinks()             # the cached list is stale right after a server restart
         target = self._pick_target()
+        if target is None and not os.environ.get("RESONA_TEST_TARGET"):
+            # No output yet (the sound server is still bringing devices back, or a dock is
+            # unplugged). Starting now would leave the engine without a target and forget the
+            # chosen output, so wait for one to appear.
+            if self._status != "Waiting for an output device":
+                self._status = "Waiting for an output device"
+                self.stateChanged.emit()
+            self._waiting_output = True
+            self._wait_timer.start()
+            return
+        self._waiting_output = False
+        self._wait_timer.stop()
         layout = hardware.layout_of(pipeline.sink_channel_map(target)) if target else hardware.layout_of("")
         ir = None
         if self._state.get("ir") and self._state["ir"].get("on"):
@@ -249,11 +268,14 @@ class Backend(QObject):
         self._running = ok
         self._ready_since = time.monotonic() if ok else None
         if ok:
-            prev = self._state.get("last_target")
-            if info and prev != info:
-                self._device_switched(prev, info)
+            prev = self._state.get("last_device") or self._state.get("last_target")
+            key = pipeline.device_key(info, pipeline.sink_port(info)) if info else ""
+            if key and prev != key:
+                self._device_switched(prev, key)
+            if key:
+                self._state["last_device"] = key
             # Do not overwrite an output choice made while this startup was pending.
-            if self._output_request == self._start_output_request:
+            if info and self._output_request == self._start_output_request:
                 self._state["output"] = info
             self._state["last_target"] = info
             self._status = "Ready"
@@ -268,19 +290,51 @@ class Backend(QObject):
             self.toast.emit(self._status)
         self.stateChanged.emit()
 
-    def _device_switched(self, old: str | None, new: str):
-        """Lunaris-style per-device memory: each output keeps its own sound."""
+    def _check_port(self):
+        """Headphones plugged into (or pulled from) the output Resona plays through."""
+        if self._closing or not self._running or self._busy or not self.pipe.target:
+            return
+        port = pipeline.sink_port(self.pipe.target)
+        key = pipeline.device_key(self.pipe.target, port)
+        old = self._state.get("last_device")
+        if not old or key == old or not old.startswith(self.pipe.target):
+            if not old:
+                self._state["last_device"] = key
+            return
+        self._state["last_device"] = key
+        self._touch()
+        if port:
+            self.toast.emit("Headphones plugged in" if port["headphones"] else f"Playing through {port['description']}")
+        self._device_switched(old, key, jack=port)
+
+    def _device_kind(self, key: str, jack: dict | None = None) -> str:
+        sink, _, port = key.partition("#")
+        if port:
+            if jack is None:
+                jack = pipeline.sink_port(sink) or {}
+                if jack.get("name") != port:
+                    jack = {"headphones": "headphone" in port}
+            if jack.get("headphones"):
+                return "headphones"
+        return next((s["kind"] for s in self._sinks if s["name"] == sink), "speakers")
+
+    def _device_switched(self, old: str | None, new: str, jack: dict | None = None):
+        """Lunaris-style per-device memory: each output, and each jack of it, keeps its own sound."""
         if not self._state.get("per_device", True) or self._auto_base:
             return
         mem = self._state.setdefault("device_memory", {})
         if old:
             mem[old] = self._snapshot()
+        sink = new.partition("#")[0]
+        kind = self._device_kind(new, jack)
+        if new not in mem and sink != new and sink in mem and kind != "headphones":
+            mem[new] = mem.pop(sink)          # memory saved before jacks were told apart
         if new in mem:
             self._restore(mem[new])
-            desc = next((s["description"] for s in self._sinks if s["name"] == new), new)
+            desc = (jack or {}).get("description") or next(
+                (s["description"] for s in self._sinks if s["name"] == sink), sink)
             self.toast.emit(f"Restored your sound for {desc}")
-        elif self._state.get("last_target") is not None:
-            kind = next((s["kind"] for s in self._sinks if s["name"] == new), "speakers")
+        elif self._state.get("last_target") is not None or jack is not None:
             mode = "headphones" if kind in ("headphones", "bluetooth") else \
                    ("laptop" if kind == "speakers" and is_laptop() else "speakers")
             if mode != self.deviceMode:
@@ -304,8 +358,12 @@ class Backend(QObject):
             return cur
         return names[0] if names else None
 
+    def _retry_waiting(self):
+        if self._waiting_output and not self._busy and not self._closing:
+            self.startEngine()
+
     def _check_engine(self):
-        if self._closing or self._busy:
+        if self._closing or self._busy or self._waiting_output:
             return
         if self._running and self.pipe.running:
             # A stable run starts a new retry budget; rapid crash loops stay bounded.
@@ -329,7 +387,7 @@ class Backend(QObject):
         self._busy = False
         # stop every timer first: a late animation tick would read the shm after it is unmapped
         self._updates.close()
-        for t in (self._anim, self._watchdog, self._app_timer, self._src_timer,
+        for t in (self._anim, self._watchdog, self._app_timer, self._src_timer, self._port_timer, self._wait_timer,
                   self._hw_timer, self._evt_timer, self._vol_timer, self._ir_timer):
             t.stop()
         self._bt.close()
@@ -339,14 +397,60 @@ class Backend(QObject):
             self._auto_base = None
         self._save_timer.stop()
         if self._state.get("per_device", True) and self.pipe.target:
-            self._state.setdefault("device_memory", {})[self.pipe.target] = self._snapshot()
+            key = self._state.get("last_device") or self.pipe.target
+            if not key.startswith(self.pipe.target):
+                key = self.pipe.target
+            self._state.setdefault("device_memory", {})[key] = self._snapshot()
         self._save()
+        try:
+            self._sub.finished.disconnect(self._on_sub_finished)
+        except (RuntimeError, TypeError):
+            pass
         self._sub.kill()
         self._sub.waitForFinished(500)
         self.pipe.stop(restore_default=True)
         self.shm.close()
 
     # ------------------------------------------------------------------ pactl events
+    def _start_sub(self):
+        if self._closing:
+            return
+        if shutil.which("stdbuf"):  # pactl block-buffers when piped
+            self._sub.start("stdbuf", ["-oL", "pactl", "subscribe"])
+        else:
+            self._sub.start("pactl", ["subscribe"])
+
+    def _on_sub_finished(self, *_):
+        """`pactl subscribe` ends when the sound server restarts ("Restart audio", a crash, an
+        update). Without it Resona would miss every later event, so listen again and catch up."""
+        if self._closing:
+            return
+        self._sub_failures += 1
+        delay = 1000 if self._sub_failures <= 5 else 5000
+        QTimer.singleShot(delay, self._resubscribe)
+
+    def _resubscribe(self):
+        if self._closing:
+            return
+        self._start_sub()
+        QTimer.singleShot(1500, self._resync)
+
+    def _resync(self):
+        """Catch up after the sound server came back."""
+        if self._closing or self._sub.state() != QProcess.ProcessState.Running:
+            return
+        self._sub_failures = 0
+        if self._running and not self._busy and not pipeline.sink_exists(self.pipe.sink_name):
+            self.startEngine()                # our virtual sink did not survive: rebuild it
+        else:
+            # the usual rules: a default on the device we play to is taken back, a different
+            # device is a choice to follow. No special case, so a real choice is never undone.
+            self._evt_timer.start()
+        self._vol_timer.start()
+        self._hw_timer.start()
+        self._port_timer.start()
+        self._mic.server_restarted()
+
     def _on_pactl_event(self):
         if self._closing:
             return
@@ -354,6 +458,7 @@ class Backend(QObject):
         for line in data.splitlines():
             if " on sink #" in line and "'change'" in line:
                 self._vol_timer.start()
+                self._port_timer.start()
             elif " on server" in line or ("'new'" in line or "'remove'" in line) and " on sink #" in line:
                 self._evt_timer.start()
             if " on card #" in line or (" on sink #" in line and "'change'" not in line):
@@ -384,6 +489,10 @@ class Backend(QObject):
         names = {s["name"] for s in self._sinks}
         if self.pipe.target and self.pipe.target not in names:  # target vanished (profile switch, unplug)
             self.startEngine()
+            return
+        want = self._state.get("output")
+        if want and want in names and want != self.pipe.target:
+            self.startEngine()                 # the chosen output is back (replug, server restart)
             return
         layout = hardware.layout_of(pipeline.sink_channel_map(self.pipe.target or ""))
         if self.pipe.layout and layout["channels"] != self.pipe.layout.get("channels"):

@@ -83,6 +83,34 @@ def list_sinks() -> list[Sink]:
     return sinks
 
 
+def sink_port(name: str) -> dict | None:
+    """The jack an output plays through, when it has more than one (line out vs. headphones).
+
+    {"name", "description", "headphones"}; None for single-port outputs (HDMI, USB, Bluetooth).
+    """
+    try:
+        data = json.loads(_run("pactl", "-f", "json", "list", "sinks") or "[]")
+    except json.JSONDecodeError:
+        return None
+    for s in data if isinstance(data, list) else []:
+        if not isinstance(s, dict) or s.get("name") != name:
+            continue
+        ports = [p for p in s.get("ports") or [] if isinstance(p, dict)]
+        active = s.get("active_port")
+        if len(ports) < 2 or not active:
+            return None
+        port = next((p for p in ports if p.get("name") == active), {"name": active})
+        kind = f"{port.get('name', '')} {port.get('type', '')}".lower()
+        return {"name": active, "description": port.get("description") or active,
+                "headphones": "headphone" in kind or "headset" in kind}
+    return None
+
+
+def device_key(sink: str, port: dict | None) -> str:
+    """Identity for per-device memory: each jack of a multi-port output is its own device."""
+    return f"{sink}#{port['name']}" if port else sink
+
+
 def sink_volume_db(name: str) -> float | None:
     """dB of the first channel of `name`, or None. Mute reads as -120 dB."""
     out = _run("pactl", "get-sink-volume", name)
