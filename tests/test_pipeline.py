@@ -112,5 +112,15 @@ class DefaultOutputTests(unittest.TestCase):
                 self.assertFalse(pipeline.set_default_sink("physical"))
 
 
+class DummyOutputTests(unittest.TestCase):
+    def test_pipewire_dummy_output_is_never_an_output(self):
+        import json as _json
+        sinks = [{"name": "auto_null", "description": "Dummy Output", "properties": {}},
+                 {"name": "alsa_output.real", "description": "Speakers", "properties": {}},
+                 {"name": "resona_sink", "description": "Resona Sound", "properties": {}}]
+        with patch.object(pipeline, "_run", return_value=_json.dumps(sinks)):
+            self.assertEqual([s.name for s in pipeline.list_sinks()], ["alsa_output.real"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -455,6 +455,18 @@ class ShutdownTests(unittest.TestCase):
         self.assertFalse(self.backend._waiting_output)
         self.assertFalse(self.backend._wait_timer.isActive())
 
+    def test_failed_start_retries_a_few_times_then_stops(self):
+        self.backend._busy = False
+        self.pipe.spawn.reset_mock()
+        for attempt in range(1, 5):
+            self.backend._on_started(False, "output vanished")
+            self.assertEqual(self.backend._start_failures, attempt)
+            self.assertEqual(self.backend._wait_timer.isActive(), attempt <= 3, attempt)
+            self.backend._wait_timer.stop()
+        self.backend._start_output_request = self.backend._output_request
+        self.backend._on_started(True, "test_out")             # a success resets the budget
+        self.assertEqual(self.backend._start_failures, 0)
+
     def test_inflight_readiness_cannot_revive_backend_after_shutdown(self):
         entered, release, delivered = threading.Event(), threading.Event(), threading.Event()
         self.addCleanup(release.set)

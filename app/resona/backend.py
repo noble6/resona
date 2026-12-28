@@ -90,6 +90,7 @@ class Backend(QObject):
         self._restarts = 0
         self._ready_since: float | None = None
         self._waiting_output = False
+        self._start_failures = 0
         self._ticks = 0
         self._curve = [0.0] * len(CURVE_FREQS)
         self._corr_curve = [0.0] * len(CURVE_FREQS)
@@ -229,7 +230,7 @@ class Backend(QObject):
                 self._status = "Waiting for an output device"
                 self.stateChanged.emit()
             self._waiting_output = True
-            self._wait_timer.start()
+            self._wait_timer.start(1500)
             return
         self._waiting_output = False
         self._wait_timer.stop()
@@ -279,6 +280,7 @@ class Backend(QObject):
                 self._state["output"] = info
             self._state["last_target"] = info
             self._status = "Ready"
+            self._start_failures = 0
             self._touch()
             self._sync_volume()
             self._app_timer.start()
@@ -288,6 +290,12 @@ class Backend(QObject):
             reason = info or (log[-1] if log else "")
             self._status = "Engine failed to start" + (f": {reason}" if reason else "")
             self.toast.emit(self._status)
+            # The output can vanish mid-start (sound server restarting, a dock unplugged). Try
+            # again a few times instead of staying silent until the next manual change.
+            self._start_failures += 1
+            if self._start_failures <= 3:
+                self._waiting_output = True
+                self._wait_timer.start(3000)
         self.stateChanged.emit()
 
     def _check_port(self):

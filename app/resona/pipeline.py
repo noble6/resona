@@ -79,6 +79,9 @@ def list_sinks() -> list[Sink]:
         # skip our own sink and other effect sinks (routing into them would loop audio back)
         if name.startswith("resona") or "easyeffects" in name or "jamesdsp" in name.lower():
             continue
+        # PipeWire's placeholder while no real output exists (e.g. mid-restart): never a target
+        if name == "auto_null":
+            continue
         sinks.append(Sink(name, s.get("description") or name, _kind(s)))
     return sinks
 

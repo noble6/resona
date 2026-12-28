@@ -107,6 +107,9 @@ def main():
               "Resona Microphone starts and is the default input")
 
         check(restart_server(), "sound server restarted underneath Resona")
+        # Real sound cards take a moment to come back, and PipeWire offers only its "Dummy
+        # Output" (auto_null) meanwhile. Resona must not latch onto it (seen on slow CI runners).
+        pump(3.0)
         check(fake_devices(), "hardware came back after the restart")
         real = [line for line in pactl("list", "short", "sinks").splitlines() if "alsa_" in line or "bluez" in line]
         check(not real, "the restarted private server never touches real sound cards")
