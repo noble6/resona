@@ -14,6 +14,9 @@
   <categories><category>Audio</category></categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.6.2" date="2026-12-28">
+      <description><p>Resona no longer gets stuck on PipeWire's Dummy Output after an audio restart, and retries a failed start.</p></description>
+    </release>
     <release version="2.6.1" date="2026-12-28">
       <description><p>Headphone jacks keep their own sound, and Resona recovers by itself when the sound server restarts.</p></description>
     </release>
