@@ -8,22 +8,26 @@ QtObject {
     property bool dark: audio ? audio.dark : true
     readonly property real h: seed.hslHue < 0 ? 0.75 : seed.hslHue
     readonly property real s: Math.max(0.45, seed.hslSaturation)
+    // A vivid red lightened like the other hues turns salmon pink, so it keeps a deeper tone
+    // and pairs with orange instead of yellow
+    readonly property bool red: (h < 0.03 || h > 0.985) && seed.hslSaturation > 0.7
+    readonly property real tertiaryHue: h + (red ? 0.055 : 0.17)
     readonly property string font: fontFamily
 
     function tone(hue, sat, l) { return Qt.hsla(((hue % 1) + 1) % 1, sat, l / 100, 1) }
     function pick(d, l) { return dark ? d : l }
 
     // accent roles
-    readonly property color primary: pick(tone(h, s, 78), tone(h, s * 0.9, 42))
-    readonly property color inkPrimary: pick(tone(h, s, 16), tone(h, s, 99))
+    readonly property color primary: pick(tone(h, s, red ? 61 : 78), tone(h, s * 0.9, 42))
+    readonly property color inkPrimary: pick(tone(h, s, red ? 7 : 16), tone(h, s, 99))
     readonly property color primaryContainer: pick(tone(h, s * 0.75, 30), tone(h, s, 90))
     readonly property color inkPrimaryContainer: pick(tone(h, s, 92), tone(h, s, 12))
     readonly property color secondary: pick(tone(h, 0.28, 78), tone(h, 0.25, 40))
     readonly property color secondaryContainer: pick(tone(h, 0.22, 24), tone(h, 0.35, 88))
     readonly property color inkSecondaryContainer: pick(tone(h, 0.3, 90), tone(h, 0.3, 12))
-    readonly property color tertiary: pick(tone(h + 0.17, s * 0.9, 76), tone(h + 0.17, s * 0.8, 40))
-    readonly property color tertiaryContainer: pick(tone(h + 0.17, s * 0.6, 28), tone(h + 0.17, s, 88))
-    readonly property color inkTertiaryContainer: pick(tone(h + 0.17, s, 92), tone(h + 0.17, s, 12))
+    readonly property color tertiary: pick(tone(tertiaryHue, s * 0.9, red ? 64 : 76), tone(tertiaryHue, s * 0.8, 40))
+    readonly property color tertiaryContainer: pick(tone(tertiaryHue, s * 0.6, 28), tone(tertiaryHue, s, 88))
+    readonly property color inkTertiaryContainer: pick(tone(tertiaryHue, s, 92), tone(tertiaryHue, s, 12))
     readonly property color error: pick("#FFB4AB", "#BA1A1A")
 
     // tinted neutrals

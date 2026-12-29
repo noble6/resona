@@ -26,7 +26,7 @@ EQ_FREQS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
 N_BANDS = 56
 CURVE_FREQS = eqcurve.CURVE_FREQS
 ACCENTS = ["#8B5CF6", "#FF5E7E", "#22D3B6", "#FFB224", "#3BA9FF", "#FF7A45", "#A6E22E",
-           "#7BA7BC", "#8FB09A", "#C08FA2", "#C2A878", "#9A8FBF", "#7FA8A0"]
+           "#7BA7BC", "#8FB09A", "#C08FA2", "#C2A878", "#9A8FBF", "#F0302E"]
 
 
 def peaking_db(freqs, f0, gain, q=1.1, fs=48000.0):
